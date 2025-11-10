@@ -1,0 +1,56 @@
+# ============================================
+# CLAUDINE SERVER
+# FastAPI Backend
+# Part of: Claudine Suite by Franklab
+# ============================================
+
+services:
+  claudine-server:
+    build: .
+    container_name: claudine-server
+    restart: unless-stopped
+    depends_on:
+      - claudine-server-db
+    ports:
+      - "8001:8000"
+    volumes:
+      - ./app:/app/app  # Hot reload tijdens development
+      - ./data:/app/data  # Token storage
+    environment:
+      - PYTHONUNBUFFERED=1
+      - ENVIRONMENT=development
+      - AZURE_CLIENT_ID=${AZURE_CLIENT_ID:-PLACEHOLDER}
+      - AZURE_TENANT_ID=${AZURE_TENANT_ID:-common}
+      - AZURE_AUTHORITY=${AZURE_AUTHORITY:-https://login.microsoftonline.com/common}
+      - TOKEN_ENCRYPTION_KEY=${TOKEN_ENCRYPTION_KEY:-PLACEHOLDER}
+      - GRAPH_API_ENDPOINT=${GRAPH_API_ENDPOINT:-https://graph.microsoft.com/v1.0}
+      - DATABASE_URL=postgresql://claudine:claudine@claudine-server-db:5432/claudine_notes
+    env_file:
+      - .env
+    networks:
+      - claudine-bridge
+      - server-internal
+
+  claudine-server-db:
+    image: postgres:16-alpine
+    container_name: claudine-server-db
+    restart: unless-stopped
+    volumes:
+      - server-pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql
+    environment:
+      - POSTGRES_DB=claudine_notes
+      - POSTGRES_USER=claudine
+      - POSTGRES_PASSWORD=claudine
+    networks:
+      - server-internal
+      - claudine-bridge
+
+networks:
+  claudine-bridge:
+    external: true
+  server-internal:
+    driver: bridge
+
+volumes:
+  server-pgdata:
