@@ -52,10 +52,15 @@ def _parse_provider_synonym(provider: Optional[str], user_id: str = "default") -
         "google": "google",
         "gmail": "google",
         "gcal": "google",
-        # Special cases
+        # Special cases - use ALL providers
         "madano": None,  # None = use ALL providers
         "all": None,
         "both": None,
+        "alle": None,  # Dutch: all
+        "alles": None,  # Dutch: all/everything
+        "al mijn": None,  # Dutch: all my
+        "allemaal": None,  # Dutch: all of them
+        "beide": None,  # Dutch: both
     }
 
     if provider_lower in provider_synonyms:
@@ -71,13 +76,25 @@ def _parse_provider_synonym(provider: Optional[str], user_id: str = "default") -
 
 
 @router.post("/create", response_model=CalendarEventResponse)
-async def create_calendar_event(event: CalendarEventCreate, request: Request, provider: Optional[str] = None):
+async def create_calendar_event(event: CalendarEventCreate, request: Request, provider: Optional[str] = None, authorization: Optional[str] = Header(None)):
     """
     Maak een nieuwe afspraak in Calendar (O365 of Google)
     Provider wordt auto-detected als niet gespecificeerd
     """
+    from app.services.jwt_service import get_jwt_service
+
     logger = get_event_logger()
     calendar_manager = get_calendar_manager()
+    jwt_service = get_jwt_service()
+
+    # Get user_id from JWT token
+    user_id = "default"  # Fallback for backward compatibility
+    if authorization and authorization.startswith("Bearer "):
+        jwt_token = authorization.replace("Bearer ", "")
+        payload = jwt_service.verify_token(jwt_token)
+        if payload:
+            user_id = payload.get("sub")  # User ID from JWT
+            print(f"[Calendar Create] Extracted user_id from JWT: {user_id}")
 
     # Log incoming request
     payload = {
@@ -90,16 +107,17 @@ async def create_calendar_event(event: CalendarEventCreate, request: Request, pr
     }
 
     # Parse provider with synonym support
-    calendar_provider = _parse_provider_synonym(provider)
+    calendar_provider = _parse_provider_synonym(provider, user_id)
 
-    # Create event via CalendarManager (auto-detects provider if not specified)
+    # Create event via CalendarManager (FIX: Pass user_id for multi-user support)
     result = calendar_manager.create_event(
         title=event.title,
         start=event.start,
         end=event.end,
         description=event.description,
         location=event.location,
-        provider=calendar_provider
+        provider=calendar_provider,
+        user_id=user_id
     )
 
     if not result.get("success"):
@@ -288,14 +306,15 @@ async def create_from_voice_command(request: VoiceCommandRequest, authorization:
         provider_str = data.get("provider")
         calendar_provider = _parse_provider_synonym(provider_str, user_id)
 
-        # Create event
+        # Create event (FIX: Pass user_id for multi-user support)
         result = calendar_manager.create_event(
             title=data.get("title", "Afspraak"),
             start=start_dt,
             end=end_dt,
             description=data.get("description"),
             location=data.get("location"),
-            provider=calendar_provider
+            provider=calendar_provider,
+            user_id=user_id
         )
 
         if not result.get("success"):
@@ -409,16 +428,29 @@ async def create_from_voice_command(request: VoiceCommandRequest, authorization:
 
 
 @router.get("/calendars")
-async def list_calendars(provider: Optional[str] = None):
+async def list_calendars(provider: Optional[str] = None, authorization: Optional[str] = Header(None)):
     """
     List all available calendars (O365 or Google)
     Provider is auto-detected if not specified
     Supports synonyms: outlook=o365, gmail=google, madano=all
     """
-    calendar_manager = get_calendar_manager()
-    calendar_provider = _parse_provider_synonym(provider)
+    from app.services.jwt_service import get_jwt_service
 
-    result = calendar_manager.list_calendars(provider=calendar_provider)
+    calendar_manager = get_calendar_manager()
+    jwt_service = get_jwt_service()
+
+    # Get user_id from JWT token
+    user_id = "default"  # Fallback for backward compatibility
+    if authorization and authorization.startswith("Bearer "):
+        jwt_token = authorization.replace("Bearer ", "")
+        payload = jwt_service.verify_token(jwt_token)
+        if payload:
+            user_id = payload.get("sub")  # User ID from JWT
+            print(f"[List Calendars] Extracted user_id from JWT: {user_id}")
+
+    calendar_provider = _parse_provider_synonym(provider, user_id)
+
+    result = calendar_manager.list_calendars(provider=calendar_provider, user_id=user_id)
 
     if not result.get("success"):
         raise HTTPException(
@@ -430,7 +462,7 @@ async def list_calendars(provider: Optional[str] = None):
 
 
 @router.get("/events")
-async def list_events(calendar_id: str = "primary", top: int = 10, provider: Optional[str] = None):
+async def list_events(calendar_id: str = "primary", top: int = 10, provider: Optional[str] = None, authorization: Optional[str] = Header(None)):
     """
     Get recent events from calendar (O365 or Google)
 
@@ -439,13 +471,27 @@ async def list_events(calendar_id: str = "primary", top: int = 10, provider: Opt
         top: Number of events to retrieve (max 100)
         provider: Calendar provider (supports: o365, outlook, google, gmail, madano, all)
     """
+    from app.services.jwt_service import get_jwt_service
+
     calendar_manager = get_calendar_manager()
-    calendar_provider = _parse_provider_synonym(provider)
+    jwt_service = get_jwt_service()
+
+    # Get user_id from JWT token
+    user_id = "default"  # Fallback for backward compatibility
+    if authorization and authorization.startswith("Bearer "):
+        jwt_token = authorization.replace("Bearer ", "")
+        payload = jwt_service.verify_token(jwt_token)
+        if payload:
+            user_id = payload.get("sub")  # User ID from JWT
+            print(f"[List Events] Extracted user_id from JWT: {user_id}")
+
+    calendar_provider = _parse_provider_synonym(provider, user_id)
 
     result = calendar_manager.get_events(
         calendar_id=calendar_id,
         top=min(top, 100),
-        provider=calendar_provider
+        provider=calendar_provider,
+        user_id=user_id
     )
 
     if not result.get("success"):

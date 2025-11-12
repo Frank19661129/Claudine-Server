@@ -16,7 +16,7 @@ class O365AuthService:
     """Handles Office 365 authentication using Device Code Flow"""
 
     def __init__(self):
-        self.client_id = settings.AZURE_CLIENT_ID
+        self.client_id = settings.MS_CLIENT_ID
         self.authority = settings.AZURE_AUTHORITY
         self.scopes = settings.SCOPES
 
@@ -236,15 +236,26 @@ class O365AuthService:
         """Load encrypted tokens from disk for specific user"""
         try:
             if not self.token_file.exists():
+                print(f"[O365 Auth] Token file does not exist for user_id: {user_id}")
                 return None
 
             encrypted = self.token_file.read_bytes()
             decrypted = self.cipher.decrypt(encrypted)
             tokens_data = json.loads(decrypted.decode())
-            return tokens_data.get(user_id)
+
+            user_tokens = tokens_data.get(user_id)
+            if user_tokens:
+                print(f"[O365 Auth] Successfully loaded tokens for user_id: {user_id}")
+            else:
+                print(f"[O365 Auth] No tokens found for user_id: {user_id}")
+                print(f"[O365 Auth] Available user_ids in token file: {list(tokens_data.keys())}")
+
+            return user_tokens
 
         except Exception as e:
-            print(f"Error loading tokens: {e}")
+            import traceback
+            print(f"[O365 Auth] Error loading tokens for user_id '{user_id}': {e}")
+            print(f"[O365 Auth] Traceback: {traceback.format_exc()}")
             return None
 
     def refresh_access_token(self, user_id: str = "default") -> bool:

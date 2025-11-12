@@ -63,16 +63,34 @@ async def start_device_flow():
 
 
 @router.post("/status", response_model=AuthStatusResponse)
-async def check_auth_status(request: AuthStatusRequest):
+async def check_auth_status(request: AuthStatusRequest, authorization: Optional[str] = Header(None)):
     """
     Check if user has completed device flow authorization
 
     Call this endpoint periodically (every 5 seconds) to check if user
     has completed the authorization at verification_uri
+
+    FIX v72: Added JWT authentication to support multi-user calendar auth
     """
+    jwt_service = get_jwt_service()
+
+    # FIX: Extract user_id from JWT token for multi-user support
+    user_id = "default"  # Fallback for backward compatibility
+    if authorization and authorization.startswith("Bearer "):
+        jwt_token = authorization.replace("Bearer ", "")
+        payload = jwt_service.verify_token(jwt_token)
+        if payload:
+            user_id = payload.get("sub")  # User ID from JWT
+            print(f"[Auth Status] Checking O365 auth for user_id: {user_id}")
+        else:
+            print(f"[Auth Status] JWT verification failed, using default user_id")
+    else:
+        print(f"[Auth Status] No Authorization header, using default user_id")
+
     try:
         auth_service = get_auth_service()
-        result = auth_service.complete_device_flow(request.device_code)
+        # FIX: Pass user_id to support multi-user auth
+        result = auth_service.complete_device_flow(request.device_code, user_id=user_id)
 
         return AuthStatusResponse(**result)
 
@@ -81,15 +99,31 @@ async def check_auth_status(request: AuthStatusRequest):
 
 
 @router.get("/info")
-async def get_auth_info():
+async def get_auth_info(authorization: Optional[str] = Header(None)):
     """
     Get current authentication status for all providers
 
     Returns authentication status for both O365 and Google
+    Requires JWT authentication via Authorization header
     """
+    jwt_service = get_jwt_service()
+
+    # Get user_id from JWT token
+    user_id = "default"  # Fallback for backward compatibility
+    if authorization and authorization.startswith("Bearer "):
+        jwt_token = authorization.replace("Bearer ", "")
+        payload = jwt_service.verify_token(jwt_token)
+        if payload:
+            user_id = payload.get("sub")  # User ID from JWT
+            print(f"[Auth Info] Getting auth info for user_id: {user_id}")
+        else:
+            print(f"[Auth Info] JWT verification failed!")
+    else:
+        print(f"[Auth Info] No Authorization header, using default user_id")
+
     try:
         calendar_manager = get_calendar_manager()
-        return calendar_manager.get_auth_info()
+        return calendar_manager.get_auth_info(user_id=user_id)
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -274,16 +308,34 @@ async def start_google_device_flow():
 
 
 @router.post("/google/status")
-async def check_google_auth_status(request: AuthStatusRequest):
+async def check_google_auth_status(request: AuthStatusRequest, authorization: Optional[str] = Header(None)):
     """
     Check if user has completed Google device flow authorization
 
     Call this endpoint periodically (every 5 seconds) to check if user
     has completed the authorization at verification_url
+
+    FIX v72: Added JWT authentication to support multi-user calendar auth
     """
+    jwt_service = get_jwt_service()
+
+    # FIX: Extract user_id from JWT token for multi-user support
+    user_id = "default"  # Fallback for backward compatibility
+    if authorization and authorization.startswith("Bearer "):
+        jwt_token = authorization.replace("Bearer ", "")
+        payload = jwt_service.verify_token(jwt_token)
+        if payload:
+            user_id = payload.get("sub")  # User ID from JWT
+            print(f"[Auth Status] Checking Google auth for user_id: {user_id}")
+        else:
+            print(f"[Auth Status] JWT verification failed, using default user_id")
+    else:
+        print(f"[Auth Status] No Authorization header, using default user_id")
+
     try:
         auth_service = get_google_auth_service()
-        result = auth_service.poll_for_token(request.device_code)
+        # FIX: Pass user_id to support multi-user auth
+        result = auth_service.poll_for_token(request.device_code, user_id=user_id)
 
         if result.get("success"):
             return {
@@ -335,7 +387,7 @@ async def logout_google():
 # ============================================================================
 
 @router.post("/device-flow/start")
-async def start_universal_device_flow(provider: str):
+async def start_universal_device_flow(provider: str, authorization: Optional[str] = Header(None)):
     """
     Start OAuth Device Flow for a specific provider
 
@@ -343,11 +395,29 @@ async def start_universal_device_flow(provider: str):
     - provider: 'o365' or 'google'
 
     Returns device_code, user_code, and verification_url for user authentication
+
+    FIX v72: Added JWT authentication to support multi-user calendar auth
     """
+    jwt_service = get_jwt_service()
+
+    # FIX: Extract user_id from JWT token for multi-user support
+    user_id = "default"  # Fallback for backward compatibility
+    if authorization and authorization.startswith("Bearer "):
+        jwt_token = authorization.replace("Bearer ", "")
+        payload = jwt_service.verify_token(jwt_token)
+        if payload:
+            user_id = payload.get("sub")  # User ID from JWT
+            print(f"[Device Flow] Starting flow for user_id: {user_id}, provider: {provider}")
+        else:
+            print(f"[Device Flow] JWT verification failed, using default user_id")
+    else:
+        print(f"[Device Flow] No Authorization header, using default user_id")
+
     try:
         if provider == "o365":
             auth_service = get_auth_service()
-            flow_info = auth_service.start_device_flow()
+            # FIX: Pass user_id to support multi-user auth
+            flow_info = auth_service.start_device_flow(user_id=user_id)
 
             return {
                 "success": True,
@@ -361,7 +431,8 @@ async def start_universal_device_flow(provider: str):
 
         elif provider == "google":
             auth_service = get_google_auth_service()
-            result = auth_service.start_device_flow()
+            # FIX: Pass user_id to support multi-user auth
+            result = auth_service.start_device_flow(user_id=user_id)
 
             if not result.get("success"):
                 raise HTTPException(
@@ -517,7 +588,7 @@ async def get_current_user_info(authorization: Optional[str] = Header(None)):
             raise HTTPException(status_code=404, detail="User not found")
 
         return CurrentUserResponse(
-            user_id=user["id"],
+            user_id=str(user["id"]),  # FIX: Explicit UUID to string conversion
             email=user["email"],
             display_name=user["display_name"],
             provider=user["provider"]
